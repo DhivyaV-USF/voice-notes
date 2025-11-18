@@ -92,6 +92,12 @@ class NoteStorage:
 # Initialize storage
 storage = NoteStorage()
 
+# Create welcome note on startup
+storage.create(
+    title="Welcome to Voice Notes",
+    content="This is a voice-activated note-taking application. Click the microphone button to start recording, or simply type your notes manually."
+)
+
 
 # Routes
 @app.route('/')
@@ -150,10 +156,4 @@ def delete_note(note_id: str):
 
 
 if __name__ == '__main__':
-    # Create a sample note for demo purposes
-    storage.create(
-        title="Welcome to Voice Notes",
-        content="This is a voice-activated note-taking application. Click the microphone button to start recording, or simply type your notes manually."
-    )
-    
     app.run(host='0.0.0.0', port=5000, debug=True)
