@@ -97,8 +97,23 @@ Preferred communication style: Simple, everyday language.
 **Key Design Decisions**
 
 1. **Separation of Concerns**: Shared schema definitions in `/shared` directory enable type safety across client-server boundary
-2. **Optimistic Updates**: Auto-save functionality with 2-second debounce reduces server requests
+2. **Auto-Save System**: 1-second debounce with per-note save queue prevents data loss during rapid note switching
 3. **Progressive Enhancement**: Application works without voice input; voice is an enhancement
 4. **Mobile Responsiveness**: Single-column layout on mobile with sheet-based sidebar
 5. **Theme Support**: CSS custom properties enable light/dark mode switching with localStorage persistence
 6. **Error Handling**: Graceful degradation when Speech API unavailable with clear user feedback via toast notifications
+
+## Recent Updates (November 18, 2025)
+
+**Backend API Migration**
+- Migrated from local React state to full REST API with persistent storage
+- All notes now persist across page refreshes using in-memory storage
+- Implemented robust auto-save with per-note queue to handle concurrent edits
+- Voice transcripts properly fetched before appending to prevent data overwrite
+- Comprehensive error handling with user-friendly toast notifications
+
+**Testing & Quality**
+- End-to-end testing verified all CRUD operations work correctly
+- Search functionality tested and working
+- Theme toggle tested and working
+- Data persistence confirmed across page refreshes
