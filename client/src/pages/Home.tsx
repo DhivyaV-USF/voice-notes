@@ -1,4 +1,5 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
+import { useQuery, useMutation } from "@tanstack/react-query";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import AppSidebar from "@/components/AppSidebar";
 import NoteEditor from "@/components/NoteEditor";
@@ -6,39 +7,119 @@ import VoiceControl from "@/components/VoiceControl";
 import EmptyState from "@/components/EmptyState";
 import ThemeToggle from "@/components/ThemeToggle";
 import { useSpeechRecognition } from "@/hooks/useSpeechRecognition";
-import type { Note } from "@shared/schema";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import { useToast } from "@/hooks/use-toast";
+import type { Note, InsertNote } from "@shared/schema";
 
 export default function Home() {
-  const [notes, setNotes] = useState<Note[]>([]);
   const [activeNoteId, setActiveNoteId] = useState<string | undefined>();
   const [searchQuery, setSearchQuery] = useState("");
-  const [isSaving, setIsSaving] = useState(false);
+  const saveTimeoutRef = useRef<NodeJS.Timeout>();
+  const pendingSavesRef = useRef<Map<string, { title: string; content: string }>>(new Map());
+  const { toast } = useToast();
+
+  const { data: notes = [], isLoading } = useQuery<Note[]>({
+    queryKey: ["/api/notes"],
+  });
 
   const activeNote = notes.find((n) => n.id === activeNoteId);
 
-  const handleTranscript = (transcript: string) => {
+  const createNoteMutation = useMutation({
+    mutationFn: async (data: InsertNote) => {
+      const res = await apiRequest("POST", "/api/notes", data);
+      return res.json();
+    },
+    onSuccess: (newNote: Note) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/notes"] });
+      setActiveNoteId(newNote.id);
+    },
+    onError: (error: Error) => {
+      toast({
+        title: "Failed to create note",
+        description: error.message,
+        variant: "destructive",
+      });
+    },
+  });
+
+  const updateNoteMutation = useMutation({
+    mutationFn: async ({
+      id,
+      data,
+    }: {
+      id: string;
+      data: Partial<InsertNote>;
+    }) => {
+      const res = await apiRequest("PATCH", `/api/notes/${id}`, data);
+      return res.json();
+    },
+    onSuccess: (updatedNote: Note) => {
+      queryClient.setQueryData<Note[]>(["/api/notes"], (old = []) =>
+        old.map((note) => (note.id === updatedNote.id ? updatedNote : note))
+      );
+    },
+    onSettled: () => {
+      const pendingNoteIds = Array.from(pendingSavesRef.current.keys());
+      if (pendingNoteIds.length > 0) {
+        const noteId = pendingNoteIds[0];
+        const payload = pendingSavesRef.current.get(noteId);
+        if (payload) {
+          pendingSavesRef.current.delete(noteId);
+          updateNoteMutation.mutate({
+            id: noteId,
+            data: payload,
+          });
+        }
+      }
+    },
+    onError: (error: Error) => {
+      toast({
+        title: "Failed to save note",
+        description: error.message,
+        variant: "destructive",
+      });
+    },
+  });
+
+  const deleteNoteMutation = useMutation({
+    mutationFn: async (id: string) => {
+      await apiRequest("DELETE", `/api/notes/${id}`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/notes"] });
+    },
+    onError: (error: Error) => {
+      toast({
+        title: "Failed to delete note",
+        description: error.message,
+        variant: "destructive",
+      });
+    },
+  });
+
+  const handleTranscript = async (transcript: string) => {
     if (!activeNoteId) {
-      const newNote: Note = {
-        id: crypto.randomUUID(),
+      createNoteMutation.mutate({
         title: transcript.slice(0, 50) || "New Voice Note",
         content: transcript,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      };
-      setNotes((prev) => [newNote, ...prev]);
-      setActiveNoteId(newNote.id);
+      });
     } else {
-      setNotes((prev) =>
-        prev.map((note) =>
-          note.id === activeNoteId
-            ? {
-                ...note,
-                content: note.content + " " + transcript,
-                updatedAt: new Date(),
-              }
-            : note
-        )
-      );
+      const res = await fetch(`/api/notes/${activeNoteId}`);
+      if (res.ok) {
+        const currentNote: Note = await res.json();
+        updateNoteMutation.mutate({
+          id: activeNoteId,
+          data: {
+            content: currentNote.content + " " + transcript,
+          },
+        });
+      } else {
+        toast({
+          title: "Failed to fetch note",
+          description: "Could not append voice transcript",
+          variant: "destructive",
+        });
+      }
     }
   };
 
@@ -52,19 +133,14 @@ export default function Home() {
   });
 
   const handleNewNote = () => {
-    const newNote: Note = {
-      id: crypto.randomUUID(),
+    createNoteMutation.mutate({
       title: "",
       content: "",
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    };
-    setNotes((prev) => [newNote, ...prev]);
-    setActiveNoteId(newNote.id);
+    });
   };
 
   const handleNoteDelete = (noteId: string) => {
-    setNotes((prev) => prev.filter((n) => n.id !== noteId));
+    deleteNoteMutation.mutate(noteId);
     if (activeNoteId === noteId) {
       setActiveNoteId(undefined);
     }
@@ -73,21 +149,21 @@ export default function Home() {
   const handleNoteSave = (title: string, content: string) => {
     if (!activeNoteId) return;
 
-    setIsSaving(true);
-    setNotes((prev) =>
-      prev.map((note) =>
-        note.id === activeNoteId
-          ? {
-              ...note,
-              title: title || "Untitled Note",
-              content,
-              updatedAt: new Date(),
-            }
-          : note
-      )
-    );
+    if (saveTimeoutRef.current) {
+      clearTimeout(saveTimeoutRef.current);
+    }
 
-    setTimeout(() => setIsSaving(false), 300);
+    const noteIdToSave = activeNoteId;
+    saveTimeoutRef.current = setTimeout(() => {
+      if (updateNoteMutation.isPending) {
+        pendingSavesRef.current.set(noteIdToSave, { title, content });
+      } else {
+        updateNoteMutation.mutate({
+          id: noteIdToSave,
+          data: { title, content },
+        });
+      }
+    }, 1000);
   };
 
   const style = {
@@ -100,6 +176,22 @@ export default function Home() {
       console.warn("Speech recognition is not supported in this browser");
     }
   }, [isSupported]);
+
+  useEffect(() => {
+    return () => {
+      if (saveTimeoutRef.current) {
+        clearTimeout(saveTimeoutRef.current);
+      }
+    };
+  }, []);
+
+  if (isLoading) {
+    return (
+      <div className="flex items-center justify-center h-screen">
+        <div className="text-muted-foreground">Loading...</div>
+      </div>
+    );
+  }
 
   return (
     <SidebarProvider style={style as React.CSSProperties}>
@@ -131,7 +223,7 @@ export default function Home() {
                 createdAt={new Date(activeNote.createdAt)}
                 updatedAt={new Date(activeNote.updatedAt)}
                 onSave={handleNoteSave}
-                isSaving={isSaving}
+                isSaving={updateNoteMutation.isPending}
               />
             )}
           </main>

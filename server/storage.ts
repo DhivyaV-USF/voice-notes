@@ -49,6 +49,9 @@ export class MemStorage implements IStorage {
     const updatedNote: Note = {
       ...note,
       ...updateData,
+      title: updateData.title !== undefined 
+        ? (updateData.title || "Untitled Note") 
+        : note.title,
       updatedAt: new Date(),
     };
     this.notes.set(id, updatedNote);

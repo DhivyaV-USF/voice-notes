@@ -83,8 +83,8 @@ export function useSpeechRecognition({
       if (recognitionRef.current) {
         recognitionRef.current.stop();
       }
-      if (audioContextRef.current) {
-        audioContextRef.current.close();
+      if (audioContextRef.current && audioContextRef.current.state !== 'closed') {
+        audioContextRef.current.close().catch(() => {});
       }
       if (animationFrameRef.current) {
         cancelAnimationFrame(animationFrameRef.current);
@@ -140,8 +140,8 @@ export function useSpeechRecognition({
     if (recognitionRef.current) {
       recognitionRef.current.stop();
     }
-    if (audioContextRef.current) {
-      audioContextRef.current.close();
+    if (audioContextRef.current && audioContextRef.current.state !== 'closed') {
+      audioContextRef.current.close().catch(() => {});
       audioContextRef.current = null;
     }
     if (animationFrameRef.current) {
